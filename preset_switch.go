@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/amimof/huego"
@@ -151,6 +152,7 @@ func (p *presetSwitch) apply(ctx context.Context, s huego.State) error {
 	if err != nil {
 		return err
 	}
+	changes := stateChanges(*cur, s)
 	if cur.Effect == "colorloop" && s.Effect != "colorloop" {
 		if err := p.target.setState(ctx, huego.State{On: true, Effect: "none"}); err != nil {
 			return fmt.Errorf("failed to stop effect on %s: %w", p.target.describe(), err)
@@ -159,7 +161,58 @@ func (p *presetSwitch) apply(ctx context.Context, s huego.State) error {
 	if err := p.target.setState(ctx, s); err != nil {
 		return fmt.Errorf("failed to set %s: %w", p.target.describe(), err)
 	}
+	if len(changes) > 0 {
+		p.logger.Infof("changed %s: %s", p.target.describe(), strings.Join(changes, ", "))
+	}
 	return nil
+}
+
+// xyTolerance absorbs the bridge rounding xy to 4 decimals and gamut-clamping colors.
+const xyTolerance = 0.01
+
+// stateChanges lists what applying want would change on a target currently in
+// cur. Fields want leaves unset are ignored, and nothing but power matters
+// when the target is off and stays off.
+func stateChanges(cur, want huego.State) []string {
+	if cur.On != want.On {
+		if want.On {
+			return append([]string{"on"}, onStateChanges(cur, want)...)
+		}
+		return []string{"off"}
+	}
+	if !want.On {
+		return nil
+	}
+	return onStateChanges(cur, want)
+}
+
+func onStateChanges(cur, want huego.State) []string {
+	var changes []string
+	if want.Bri != 0 && want.Bri != cur.Bri {
+		changes = append(changes, fmt.Sprintf("brightness %d%% -> %d%%", briToPercent(cur.Bri), briToPercent(want.Bri)))
+	}
+	if want.Ct != 0 && (cur.ColorMode != "ct" || want.Ct != cur.Ct) {
+		changes = append(changes, fmt.Sprintf("color temperature -> %dK", int(math.Round(1e6/float64(want.Ct)))))
+	}
+	if len(want.Xy) == 2 && (cur.ColorMode == "ct" || !xyClose(cur.Xy, want.Xy)) {
+		r, g, b := xyBriToRGB(want.Xy, 254)
+		changes = append(changes, "color -> "+hexColor(r, g, b))
+	}
+	curEffect := cur.Effect
+	if curEffect == "" {
+		curEffect = "none"
+	}
+	if want.Effect != "" && want.Effect != curEffect {
+		changes = append(changes, fmt.Sprintf("effect %s -> %s", curEffect, want.Effect))
+	}
+	return changes
+}
+
+func xyClose(a, b []float32) bool {
+	if len(a) != 2 || len(b) != 2 {
+		return false
+	}
+	return math.Abs(float64(a[0]-b[0])) <= xyTolerance && math.Abs(float64(a[1]-b[1])) <= xyTolerance
 }
 
 // applyOnState applies the configured color/brightness (used at startup).
