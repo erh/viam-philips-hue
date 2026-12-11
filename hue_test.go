@@ -226,3 +226,32 @@ func TestConfiguredStateGivesTwoPositions(t *testing.T) {
 		t.Fatal("position 2 should be rejected on a configured switch")
 	}
 }
+
+func TestStateChanges(t *testing.T) {
+	red := colorState(255, 0, 0)
+	cases := []struct {
+		name      string
+		cur, want huego.State
+		changed   bool
+	}{
+		{"off stays off", huego.State{On: false}, huego.State{On: false}, false},
+		{"off stays off ignores color", huego.State{On: false}, huego.State{On: false, Bri: 10}, false},
+		{"on to off", huego.State{On: true, Bri: 254}, huego.State{On: false}, true},
+		{"off to on", huego.State{On: false}, huego.State{On: true}, true},
+		{"plain on while on", huego.State{On: true, Bri: 100}, huego.State{On: true}, false},
+		{"same brightness", huego.State{On: true, Bri: 64}, huego.State{On: true, Bri: 64}, false},
+		{"new brightness", huego.State{On: true, Bri: 64}, huego.State{On: true, Bri: 254}, true},
+		{"same ct", huego.State{On: true, Ct: 370, ColorMode: "ct"}, huego.State{On: true, Ct: 370}, false},
+		{"ct from xy mode", huego.State{On: true, Ct: 370, ColorMode: "xy"}, huego.State{On: true, Ct: 370}, true},
+		{"same color within rounding", huego.State{On: true, Bri: red.Bri, ColorMode: "xy", Xy: []float32{red.Xy[0] + 0.0001, red.Xy[1]}}, red, false},
+		{"new color", huego.State{On: true, Bri: red.Bri, ColorMode: "xy", Xy: []float32{0.17, 0.7}}, red, true},
+		{"start colorloop", huego.State{On: true, Effect: "none"}, huego.State{On: true, Effect: "colorloop"}, true},
+		{"stop effect when none reported", huego.State{On: true}, huego.State{On: true, Effect: "none"}, false},
+	}
+	for _, c := range cases {
+		got := stateChanges(c.cur, c.want)
+		if (len(got) > 0) != c.changed {
+			t.Errorf("%s: stateChanges = %v, want changed=%v", c.name, got, c.changed)
+		}
+	}
+}
